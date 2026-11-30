@@ -32,7 +32,12 @@ jobs:
     steps:
       - name: tools
         run: |
-          apt-get update -qq
+          # Canonical's archive is sometimes unreachable: fall back to a mirror (apt still
+          # checks everything against Ubuntu's signing keys)
+          if ! apt-get update -qq -o APT::Update::Error-Mode=any; then
+            sed -i 's#http://[a-z.]*ubuntu.com/ubuntu#http://mirror.math.princeton.edu/pub/ubuntu#g' /etc/apt/sources.list.d/ubuntu.sources
+            apt-get update -qq
+          fi
           apt-get install -y -qq git ca-certificates curl gh gpg dpkg-dev apt-utils xz-utils >/dev/null
       - uses: actions/checkout@v4
       - name: collect the releases
