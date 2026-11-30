@@ -1,0 +1,87 @@
+# Build the signed apt repository from the components' GitHub releases and serve it on
+# GitHub Pages. Runs every 30 minutes (deploying only when a release changed), on a push
+# here, or by hand (Actions > publish > Run workflow; "force" redeploys anyway).
+name: publish
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "*/30 * * * *"
+  workflow_dispatch:
+    inputs:
+      force:
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container: ubuntu:26.04
+    outputs:
+      changed: ${{ steps.manifest.outputs.changed }}
+    steps:
+      - name: tools
+        run: |
+          apt-get update -qq
+          apt-get install -y -qq git ca-certificates curl gh gpg dpkg-dev apt-utils xz-utils >/dev/null
+      - uses: actions/checkout@v4
+      - name: collect the releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: sh scripts/collect.sh debs
+      - name: anything new?
+        id: manifest
+        run: |
+          . ./config.sh
+          if ! ls debs/*.deb >/dev/null 2>&1; then
+            echo "no releases with .deb files yet"
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          (cd debs && sha256sum *.deb | sort -k2) > manifest.txt
+          cat manifest.txt
+          live=$(curl -fsSL "https://$(echo "$ORG" | tr A-Z a-z).github.io/victorios-apt/manifest.txt" || true)
+          if [ "$live" = "$(cat manifest.txt)" ] && [ "${{ github.event_name }}" = schedule ]; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          elif [ "$live" = "$(cat manifest.txt)" ] && [ "${{ inputs.force }}" != true ] && [ "${{ github.event_name }}" = workflow_dispatch ]; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: build and sign
+        if: steps.manifest.outputs.changed == 'true'
+        env:
+          APT_SIGNING_KEY: ${{ secrets.APT_SIGNING_KEY }}
+        run: |
+          [ -n "$APT_SIGNING_KEY" ] || { echo "the APT_SIGNING_KEY secret isn't set" >&2; exit 1; }
+          export GNUPGHOME=$(mktemp -d)
+          printf '%s\n' "$APT_SIGNING_KEY" | gpg --batch -q --import
+          sh scripts/build-repo.sh debs site "$(cat keys/FINGERPRINT)"
+          cp manifest.txt site/
+          cp README.md site/README.md
+          rm -rf "$GNUPGHOME"
+      - uses: actions/upload-pages-artifact@v3
+        if: steps.manifest.outputs.changed == 'true'
+        with:
+          path: site
+
+  deploy:
+    needs: build
+    if: needs.build.outputs.changed == 'true'
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

@@ -1,0 +1,64 @@
+# Shared release job for the VictoriOS component repos. A repo calls it from its own
+# .github/workflows/release.yml on a v* tag:
+#
+#   on: { push: { tags: ["v*"] } }
+#   permissions: { contents: write }
+#   jobs:
+#     release:
+#       uses: VictoriousOS/victorios-apt/.github/workflows/release-deb.yml@main
+#       with:
+#         setup: apt-get install -y dpkg-dev python3
+#         build: sh build-deb.sh out
+#
+# It builds the .deb files in Ubuntu 26.04, checks that their version is the tag's, and
+# publishes them as a GitHub release; victorios-apt picks them up (publish.yml).
+name: release .deb
+
+on:
+  workflow_call:
+    inputs:
+      setup:
+        description: commands that install the build dependencies (run as root)
+        type: string
+        default: "apt-get install -y dpkg-dev python3"
+      build:
+        description: commands that build the .deb files into ./out
+        type: string
+        required: true
+      image:
+        type: string
+        default: ubuntu:26.04
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    container: ${{ inputs.image }}
+    steps:
+      - name: tools
+        run: |
+          apt-get update -qq
+          apt-get install -y -qq git ca-certificates curl gh >/dev/null
+      - uses: actions/checkout@v4
+      - name: build dependencies
+        run: |
+          export DEBIAN_FRONTEND=noninteractive
+          ${{ inputs.setup }}
+      - name: build
+        run: |
+          mkdir -p out
+          ${{ inputs.build }}
+          ls -l out/*.deb
+      - name: the version is the tag's
+        run: |
+          want=${GITHUB_REF_NAME#v}
+          for deb in out/*.deb; do
+            got=$(dpkg-deb -f "$deb" Version)
+            [ "$got" = "$want" ] || { echo "$deb is version $got, the tag says $want" >&2; exit 1; }
+          done
+      - name: GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git config --global --add safe.directory "$PWD"
+          gh release create "$GITHUB_REF_NAME" out/*.deb --repo "$GITHUB_REPOSITORY" \
+            --title "$GITHUB_REF_NAME" --generate-notes --verify-tag
