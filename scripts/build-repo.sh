@@ -13,6 +13,7 @@ KEY=${3:-}
 fail() { echo "build-repo: $*" >&2; exit 1; }
 
 [ -d "$DEBS" ] || fail "no folder $DEBS"
+DEBS=$(cd "$DEBS" && pwd)   # the packages are read from inside $OUT
 set -- "$DEBS"/*.deb
 [ -e "$1" ] || fail "no .deb files in $DEBS"
 if [ -z "$KEY" ]; then

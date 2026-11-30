@@ -37,7 +37,8 @@ step "release 1: build the repository"
 mkdir -p "$W/debs"
 mkdeb all 1.0
 mkdeb amd64 1.0
-sh "$SRC/scripts/build-repo.sh" "$W/debs" "$W/www"
+# relative folders, as the publish workflow passes them
+(cd "$W" && sh "$SRC/scripts/build-repo.sh" debs www)
 for f in InRelease Release Release.gpg main/binary-amd64/Packages main/binary-amd64/Packages.gz main/binary-amd64/Packages.xz; do
     [ -s "$W/www/dists/$SUITE/$f" ] || fail "missing dists/$SUITE/$f"
 done
